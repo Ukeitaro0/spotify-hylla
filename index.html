@@ -618,7 +618,7 @@
 <script src="config.js"></script>
 <script>
 // ===== Version: sidan kollar version.json och laddar om sig själv om en nyare finns =====
-const BUILD = '20261221-0903';
+const BUILD = '20261221-0909';
 (async () => {
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
@@ -1820,7 +1820,7 @@ function rankTap(t) {
     rkPlay.playing = false; rkPlay.from = rkPlay.pos[t.uri];
     rkSend(() => api('/me/player/pause', { method: 'PUT' }));
   } else {
-    let start = rkPlay.pos[t.uri] ?? Math.min(45000, Math.round(t.duration_ms * 0.25));
+    let start = rkPlay.pos[t.uri] ?? 0;      // från början (Robins val); en låt man bytt från fortsätter där den var
     if (start > t.duration_ms - 5000) start = 0;
     rkPlay.uri = t.uri; rkPlay.from = start; rkPlay.at = Date.now(); rkPlay.playing = true;
     rkSend(() => rkPlayUri(t.uri, start));
