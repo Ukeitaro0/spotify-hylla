@@ -23,7 +23,7 @@ STATE = {"desc": "Mina bästa 2026", "snap": 1}
 PL = {"pl": [trk(50)], "top": TOP}
 PLAYLISTS = lambda: [{"id": "pl", "name": "2026", "snapshot_id": "s1"}, {"id": "top", "name": "top xx 2026", "snapshot_id": f"t{STATE['snap']}"}]
 TASTE = {f"spotify:track:t{i}": i for i in range(20)}   # lägre nummer = bättre
-PLAYS = []; DEVICES = [{"id": "pc", "name": "Dator", "type": "Computer", "is_active": True, "is_restricted": False}]
+PLAYS = []; SEEKS = []; DEVICES = [{"id": "pc", "name": "Dator", "type": "Computer", "is_active": True, "is_restricted": False}]
 
 async def run():
     async with async_playwright() as p:
@@ -43,6 +43,7 @@ async def run():
                 its = PL[u.split("/playlists/")[1].split("/")[0]]; body = {"items": its, "next": None, "total": len(its)}
             elif "/playlists/top" in u and m == "PUT": STATE["desc"] = json.loads(r.request.post_data)["description"]; STATE["snap"] += 1; return await r.fulfill(status=200, body="")
             elif "/playlists/top" in u: body = {"snapshot_id": f"t{STATE['snap']}", "description": STATE["desc"].replace("&", "&amp;"), "name": "top xx 2026"}
+            elif "/me/player/seek" in u: SEEKS.append(u.split("?")[1]); return await r.fulfill(status=204)
             elif "/me/player/play" in u: PLAYS.append(json.loads(r.request.post_data or "{}")); return await r.fulfill(status=204)
             elif "/me/player/devices" in u: body = {"devices": DEVICES}
             elif "/me/player" in u and m == "GET": return await r.fulfill(status=204)
@@ -59,8 +60,8 @@ async def run():
         await pg.screenshot(path=f"{OUT}/2-oversikt.png")
         await pg.locator(".rkgo").click(); await pg.wait_for_timeout(400)
         # lyssna: tryck omslag A, sen B, snabbt -> bara ett play-anrop
-        PLAYS.clear(); covs = pg.locator('.rkcov'); await covs.nth(0).click(); await covs.nth(1).click(); await pg.wait_for_timeout(900)
-        print("play-anrop efter två snabba tryck:", len(PLAYS), PLAYS[-1] if PLAYS else None)
+        PLAYS.clear(); covs = pg.locator('.rkcov'); await covs.nth(0).click(); await covs.nth(1).click(); await pg.wait_for_timeout(1600)
+        print("play-anrop efter två snabba tryck:", len(PLAYS), PLAYS[-1] if PLAYS else None, "| spola:", SEEKS)
         await pg.screenshot(path=f"{OUT}/3-duell.png")
         duels = 0; did_undo = did_out = False
         while await pg.evaluate("route.view") == 'duel' and duels < 200:

@@ -618,7 +618,7 @@
 <script src="config.js"></script>
 <script>
 // ===== Version: sidan kollar version.json och laddar om sig själv om en nyare finns =====
-const BUILD = '20261221-0842';
+const BUILD = '20261221-0903';
 (async () => {
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
@@ -1831,7 +1831,13 @@ function rkSend(fn) { clearTimeout(rkTimer); rkTimer = setTimeout(() => fn().cat
 async function rkPlayUri(uri, pos) {
   const body = { uris: [uri], position_ms: pos }, dev = store.get('my_device');
   if (dev) {
-    try { await api('/me/player/play?device_id=' + encodeURIComponent(dev), { method: 'PUT', body: JSON.stringify(body) }); pollSoon(1500); return; }
+    try {
+      await api('/me/player/play?device_id=' + encodeURIComponent(dev), { method: 'PUT', body: JSON.stringify(body) });
+      // Spotify struntar ofta i position_ms när en enstaka låt startas → spola dit direkt efteråt (en gång, inget extra GET).
+      if (pos > 0) { await new Promise(r => setTimeout(r, 600)); if (rkPlay.uri === uri && rkPlay.playing)
+        { await api(`/me/player/seek?position_ms=${pos}&device_id=${encodeURIComponent(dev)}`, { method: 'PUT' }); rkPlay.from = pos; rkPlay.at = Date.now(); } }
+      pollSoon(1500); return;
+    }
     catch (e) { if (e.status !== 404) throw e; }
   }
   await play(body, uri);
