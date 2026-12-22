@@ -494,6 +494,7 @@
   .rkcut::before, .rkcut::after { content: ""; flex: 1; border-top: 2px dashed rgba(30,215,96,.5); }
   .rkcut button { border: none; background: transparent; padding: 8px 4px; font-size: 12px; font-weight: 700; color: var(--accent); letter-spacing: .04em; }
   .rkbelow { opacity: .55; }
+  .rknote.rkleft { text-align: left; margin: -4px 0 8px; }
   .rkout { display: flex; align-items: center; gap: 10px; }
   .rkout .trk { flex: 1; min-width: 0; }
   .rkout > button { flex: none; font-size: 13px; padding: 7px 12px; }
@@ -618,7 +619,7 @@
 <script src="config.js"></script>
 <script>
 // ===== Version: sidan kollar version.json och laddar om sig själv om en nyare finns =====
-const BUILD = '20261221-0909';
+const BUILD = '20261222-1430';
 (async () => {
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
@@ -1696,7 +1697,7 @@ function viewMode(main) {
 // Nya låtar som läggs till i Spotify hamnar sist = oplacerade, och tas upp i tur och ordning.
 const RANK_TAG = /\s*\[Hyllan: [^\]]*\]/g;
 let rk = null;           // { id, name, desc, items, N, M, cut, lo, hi, undo, busy, loading, err }
-let rkPlay = { uri: null, from: 0, at: 0, playing: false, pos: {} }, rkTimer = null;
+let rkPlay = { uri: null, from: 0, at: 0, playing: false, pos: {}, cmd: 0 }, rkTimer = null;   // cmd = senaste tryck på ett kort
 const rkYear = p => +(p.name.match(/20\d\d/) || [0])[0];
 function rankListId() {
   const saved = store.get('rank_list'); if (saved && plMap.has(saved)) return saved;
@@ -1805,6 +1806,12 @@ async function rankBringBack(idx) {          // en "inte aktuell" blir oplacerad
   await rkWrite(async () => { await rkMove(idx, rk.N + rk.M - 1); rk.M--; await rkSaveDesc(); });
   rk.undo = []; rkNext();
 }
+// En rankad låt ut ur rankningen: först i kön igen (placeras om med nya dueller), eller till "inte aktuella".
+async function rankUnrank(i, out) {
+  await rkWrite(async () => { await rkMove(i, rk.N + rk.M - 1); rk.N--; if (out) rk.M++; await rkSaveDesc(); });
+  rk.undo = []; rkNext();
+  if (!out) toast(`${rk.items[rk.N + rk.M].t.name} placeras om först i nästa omgång`, 3000);
+}
 async function rankSetCut() {
   const v = prompt('Strecket efter plats (tomt = inget streck)', rk.cut || 25);
   if (v === null) return;
@@ -1814,8 +1821,19 @@ async function rankSetCut() {
 
 // --- Lyssna: tryck på omslaget. Varje låt fortsätter där den var. Snabba tryck skickar bara det sista anropet.
 const rkPos = () => rkPlay.playing ? rkPlay.from + (Date.now() - rkPlay.at) : rkPlay.from;
+// Hyllans spelare (ps) är facit när den är nyare än senaste trycket på ett kort: paus och spolning i
+// minispelaren/stora spelaren slår igenom direkt, och det Spotify gör själv syns vid nästa avläsning (var 4:e s).
+function rkSync() {
+  if (!ps || ps.stale || !ps.item || psAt < rkPlay.cmd + 1500) return;
+  const u = ps.item.uri;
+  if (rkPlay.uri && rkPlay.uri !== u) rkPlay.pos[rkPlay.uri] = Math.round(rkPos());
+  if (!rk?.items?.some(x => x.t.uri === u)) { if (rkPlay.playing) { rkPlay.from = rkPos(); rkPlay.playing = false; } return; }
+  rkPlay.uri = u; rkPlay.from = curPos(); rkPlay.at = Date.now(); rkPlay.playing = !!ps.is_playing; rkPlay.pos[u] = Math.round(rkPlay.from);
+}
 function rankTap(t) {
+  rkSync();
   if (rkPlay.uri) rkPlay.pos[rkPlay.uri] = Math.round(rkPos());
+  rkPlay.cmd = Date.now();
   if (rkPlay.uri === t.uri && rkPlay.playing) {
     rkPlay.playing = false; rkPlay.from = rkPlay.pos[t.uri];
     rkSend(() => api('/me/player/pause', { method: 'PUT' }));
@@ -1842,9 +1860,12 @@ async function rkPlayUri(uri, pos) {
   }
   await play(body, uri);
 }
-function rkPaint() {                       // tid och linje på kortet som spelas
-  if (route.view !== 'duel' || !rkPlay.uri) return;
-  document.querySelectorAll('.rkcard').forEach(c => {
+function rkPaint() {                       // tid och linje på korten, i takt med riktiga spelaren
+  if (route.view !== 'duel') return;
+  rkSync();
+  const cards = [...document.querySelectorAll('.rkcard')];
+  if (cards.some(c => c.classList.contains('on') !== (rkPlay.uri === c.dataset.uri && rkPlay.playing))) return rkRender();
+  cards.forEach(c => {
     if (c.dataset.uri !== rkPlay.uri) return;
     const t = c._t, pos = Math.min(rkPos(), t.duration_ms);
     const st = c.querySelector('.st .tm'); if (st) st.textContent = fmtDur(pos);
@@ -1857,7 +1878,8 @@ function viewRank(main) {
   if (!rk || (!rk.loading && rk.id !== rankListId())) { rk = { loading: true, name: 'Topplistan', id: rankListId() }; Promise.resolve().then(rankLoad); }
   const r = rk;
   vhead(main, { title: r.name, sub: 'Rangordna', back: libBack(),
-    actions: [r.items ? btn('', r.cut ? 'Strecket: ' + r.cut : 'Sätt streck', rankSetCut) : null] });
+    actions: r.items ? [r.N ? btn(r.edit ? 'primary' : '', r.edit ? 'Klar' : 'Ändra', () => { r.edit = !r.edit; renderMain(); }) : null,
+      btn('', r.cut ? 'Strecket: ' + r.cut : 'Sätt streck', rankSetCut)] : [] });
   if (r.loading) return main.appendChild(el('div', 'center', 'Hämtar listan…'));
   if (r.err) return main.appendChild(el('div', 'center', r.err));
   const U = rkU();
@@ -1872,12 +1894,16 @@ function viewRank(main) {
   const playOne = t => () => play({ uris: [t.uri] }, t.uri);
   if (r.N) {
     main.appendChild(el('div', 'sect', 'Rankade'));
+    if (r.edit) main.appendChild(el('div', 'rknote rkleft', 'Placera om = låten får möta listan igen, först i nästa omgång. Ute = inte aktuell.'));
     const box = el('div');
     r.items.slice(0, r.N).forEach((x, i) => {
       if (r.cut && i === r.cut) { const c = el('div', 'rkcut'); c.appendChild(btn('', 'STRECKET · TOP ' + r.cut, rankSetCut)); box.appendChild(c); }
       const row = trackRow(x.t, { num: i + 1, showCover: false, onPlay: playOne(x.t) });
       if (r.cut && i >= r.cut) row.classList.add('rkbelow');
-      box.appendChild(row);
+      if (!r.edit) return box.appendChild(row);
+      const w = el('div', 'rkout'); w.appendChild(row);
+      [['Placera om', false], ['Ute', true]].forEach(([l, out]) => { const b = btn('', l, () => rankUnrank(i, out)); b.disabled = r.busy; w.appendChild(b); });
+      box.appendChild(w);
     });
     main.appendChild(box);
   }
@@ -1897,6 +1923,7 @@ function viewRank(main) {
 }
 
 function rkCard(t, { chal, badge, onWin, key }) {
+  if (rkPlay.uri === t.uri) rkPlay.pos[t.uri] = Math.round(rkPos());
   const on = rkPlay.uri === t.uri && rkPlay.playing;
   const c = el('div', 'rkcard' + (chal ? ' chal' : '') + (on ? ' on' : '')); c.dataset.uri = t.uri; c._t = t;
   const cov = el('button', 'rkcov'); cov.setAttribute('aria-label', (on ? 'Pausa ' : 'Lyssna på ') + t.name);

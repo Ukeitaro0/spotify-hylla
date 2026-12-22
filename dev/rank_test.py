@@ -100,7 +100,32 @@ async def run():
         # ta tillbaka den utrensade
         await pg.get_by_text("Ta tillbaka").click(); await pg.wait_for_timeout(500)
         print("ta tillbaka:", await pg.evaluate("[rk.N, rk.M, rkU(), rkChal().uri]"), STATE["desc"])
+        # synk med riktiga spelaren: Spotify spelar utmanaren 1:30 in -> kortet visar det; paus i minispelaren -> kortet pausar
+        await pg.locator(".rkgo").click(); await pg.wait_for_timeout(1700)
+        await pg.evaluate("updatePlayer({is_playing: true, progress_ms: 90000, item: rkChal(), device: {name: 'Dator'}})"); await pg.wait_for_timeout(700)
+        print("synk spelar:", await pg.evaluate("[document.querySelector('.rkcard.on')?.dataset.uri === rkChal().uri, document.querySelector('.rkcard.on .tm')?.textContent]"))
+        await pg.locator("#pPlay").click(); await pg.wait_for_timeout(700)
+        print("synk paus:", await pg.evaluate("[!!document.querySelector('.rkcard.on'), document.querySelector('.rkcard .tm')?.textContent]"))
+        await pg.screenshot(path=f"{OUT}/6-synk.png")
+        await pg.evaluate("navigate({view:'rank'})"); await pg.wait_for_timeout(300)
+        # Ändra: placera om plats 3 och sätt plats 5 som ute, rangordna klart igen
+        await pg.get_by_role("button", name="Ändra").click(); await pg.wait_for_timeout(200)
+        await pg.screenshot(path=f"{OUT}/7-andra.png")
+        before = [x["item"]["uri"].split(":")[-1] for x in PL["top"]]
+        await pg.get_by_role("button", name="Placera om").nth(2).click(); await pg.wait_for_timeout(500)
+        await pg.get_by_role("button", name="Ute").nth(4).click(); await pg.wait_for_timeout(500)
+        print("efter ändra:", await pg.evaluate("[rk.N, rk.M, rkU()]"), [x["item"]["uri"].split(":")[-1] for x in PL["top"]], STATE["desc"])
+        await pg.evaluate("navigate({view:'duel'})"); await pg.wait_for_timeout(300)
+        n = 0
+        while await pg.evaluate("route.view") == 'duel' and n < 30:
+            ch, op = await pg.evaluate("[rkChal().uri, rk.items[rkMid()].t.uri]")
+            await pg.keyboard.press("ArrowLeft" if TASTE[ch] < TASTE[op] else "ArrowRight"); n += 1
+            await pg.wait_for_timeout(120)
+            while await pg.evaluate("rk && rk.busy"): await pg.wait_for_timeout(50)
+        after = [x["item"]["uri"].split(":")[-1] for x in PL["top"]]
+        print("omplacerat, dueller:", n, "|", after)
         await b.close()
+    PL["top"].append(trk(14)); STATE["snap"] += 1          # en ny låt så att mobilen har något att duellera med
     async with async_playwright() as p:                     # mobil: skärmdump av duellen
         b = await p.chromium.launch()
         ctx = await b.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
